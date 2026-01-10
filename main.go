@@ -2,9 +2,11 @@ package main
 
 import (
 	"fmt"
+	"github.com/charmbracelet/bubbles/paginator"
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 const (
@@ -13,8 +15,16 @@ const (
 	bodyView
 )
 
+var (
+	headingStyle = lipgloss.NewStyle().
+		Bold(true).
+		Foreground(lipgloss.Color("#FAFAFA")).
+		Background(lipgloss.Color("#7D56f4")).
+		Align(lipgloss.Center).
+		Margin(2, 2)
+)
+
 type note struct {
-	id          int
 	title       string
 	description string
 }
@@ -23,35 +33,39 @@ type model struct {
 	state        int
 	notes        []note
 	currentIndex int
-	currentNote  note
-	count        int
+	draftNote    note
+	isEditing    bool
 	textInput    textinput.Model
 	textArea     textarea.Model
+	paginator    paginator.Model
 }
 
 func NewModel() model {
-	return model{
+	p := paginator.New()
+	p.Type = paginator.Arabic
+	p.PerPage = 5
+	m := model{
 		state: listView,
 		notes: []note{
 			{
-				id:          0,
 				title:       "first note",
 				description: "first desc",
 			},
 			{
-				id:          1,
 				title:       "second note",
 				description: "second desc",
 			},
 			{
-				id:          2,
 				title:       "third note",
 				description: "third desc",
 			},
 		},
 		textInput: textinput.New(),
 		textArea:  textarea.New(),
+		paginator: p,
 	}
+	m.paginator.SetTotalPages(len(m.notes))
+	return m
 }
 
 func (m model) Init() tea.Cmd {
@@ -63,38 +77,41 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd  tea.Cmd
 		cmds []tea.Cmd
 	)
-	m.textInput, cmd = m.textInput.Update(msg)
-	cmds = append(cmds, cmd)
-
-	m.textArea, cmd = m.textArea.Update(msg)
-	cmds = append(cmds, cmd)
 
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		key := msg.String()
 		switch m.state {
 		case listView:
+
+			m.paginator, cmd = m.paginator.Update(msg)
+			cmds = append(cmds, cmd)
+
 			switch key {
 			case "n":
 				m.textInput.SetValue("")
 				m.textInput.Focus()
 				m.textInput.CursorEnd()
-				m.currentNote = note{}
-				m.currentIndex = -1
+				m.draftNote = note{}
+				m.currentIndex = len(m.notes) - 1
+				m.isEditing = false
 				m.state = titleView
 			case "up", "k":
 				if m.currentIndex > 0 {
 					m.currentIndex--
+					m.paginator.Page = m.currentIndex / m.paginator.PerPage
 				}
 			case "down", "j":
 				if m.currentIndex < len(m.notes)-1 {
 					m.currentIndex++
+					m.paginator.Page = m.currentIndex / m.paginator.PerPage
 				}
 			case "enter", " ":
-				m.currentNote = m.notes[m.currentIndex]
-				m.textArea.SetValue(m.currentNote.description)
+				m.draftNote = m.notes[m.currentIndex]
+				m.textArea.SetValue(m.draftNote.description)
 				m.textArea.Focus()
 				m.textArea.CursorEnd()
+				m.isEditing = true
 				m.state = bodyView
 			case "esc":
 				m.state = listView
@@ -103,11 +120,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 
 		case titleView:
+
+			m.textInput, cmd = m.textInput.Update(msg)
+			cmds = append(cmds, cmd)
+
 			switch key {
 			case "enter":
 				title := m.textInput.Value()
 				if title != "" {
-					m.currentNote.title = title
+					m.draftNote.title = title
 
 					m.textArea.SetValue("")
 					m.textArea.Focus()
@@ -116,31 +137,33 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.state = bodyView
 
 				}
+			case "esc":
+				m.state = listView
 			case "ctrl+c", "q":
 				return m, tea.Quit
 			}
 		case bodyView:
+
+			m.textArea, cmd = m.textArea.Update(msg)
+			cmds = append(cmds, cmd)
+
 			switch key {
 			case "enter":
 				desc := m.textArea.Value()
 				if desc != "" {
-					m.currentNote.description = desc
-					if m.currentNote.id == m.currentIndex {
-						for index, note := range m.notes {
-							if note.id == m.currentNote.id {
-								m.notes = append(m.notes[:index], m.notes[index+1:]...)
-								break
-							}
-						}
+					m.draftNote.description = desc
+					if m.isEditing {
+						m.notes[m.currentIndex] = m.draftNote
+					} else {
+						m.notes = append(m.notes, m.draftNote)
+						m.currentIndex = len(m.notes) - 1
 					}
-					if m.currentIndex == 0 {
-						m.currentNote.id = m.count
-						m.count++
-					}
-					m.notes = append(m.notes, m.currentNote)
-					m.currentIndex = m.currentNote.id
+					m.paginator.SetTotalPages(len(m.notes))
+					m.paginator.Page = m.currentIndex / m.paginator.PerPage
 					m.state = listView
 				}
+			case "esc":
+				m.state = listView
 			case "ctrl+c", "q":
 				return m, tea.Quit
 			}
@@ -151,30 +174,35 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) View() string {
-	s := "\nNOTES APP\n"
+	s := headingStyle.Render("NOTES APP")
 	switch m.state {
 
 	case listView:
-		for i, note := range m.notes {
+		start, end := m.paginator.GetSliceBounds(len(m.notes))
+		for i, note := range m.notes[start:end] {
 			cursor := ""
 
-			if m.currentIndex == i {
+			if m.currentIndex == start+i {
 				cursor = ">"
 			}
-			s += fmt.Sprintf("\n%s %s\n %s\n\n", cursor, note.title, note.description)
+
+			s += fmt.Sprintf("\n%s %s \n\n", cursor, note.title)
 		}
+
+		s += m.paginator.View() + "\n\n"
+		s += "\nPress ↑/k : Move Up  ↓/j : Move down h/l ←/→ Page  Enter/Space:BodyView  Exit : CTRL+C/q to exit\n"
 
 	case bodyView:
 		s += "Note Description" + "\n\n"
 		s += m.textArea.View() + "\n\n"
 
+		s += "\nPress Enter:Save Esc:Back  Exit : CTRL+C/q to exit\n"
+
 	case titleView:
 		s += "Note title \n\n"
 		s += m.textInput.View() + "\n\n"
+		s += "\nPress Enter:Save Title Esc:Back  Exit : CTRL+C/q to exit\n"
 	}
-
-	s += "\nPress ↑/k : Move Up  ↓/j : Move down  Enter/Space:BodyView  Esc:back  Exit : CTRL+C/q to exit\n"
-
 	return s
 }
 

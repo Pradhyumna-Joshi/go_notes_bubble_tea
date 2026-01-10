@@ -1,0 +1,186 @@
+package main
+
+import (
+	"fmt"
+	"github.com/charmbracelet/bubbles/textarea"
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+const (
+	listView int = iota
+	titleView
+	bodyView
+)
+
+type note struct {
+	title       string
+	description string
+}
+
+type model struct {
+	state        int
+	notes        []note
+	currentIndex int
+	draftNote    note
+	isEditing    bool
+	textInput    textinput.Model
+	textArea     textarea.Model
+}
+
+func NewModel() model {
+	return model{
+		state: listView,
+		notes: []note{
+			{
+				title:       "first note",
+				description: "first desc",
+			},
+			{
+				title:       "second note",
+				description: "second desc",
+			},
+			{
+				title:       "third note",
+				description: "third desc",
+			},
+		},
+		textInput: textinput.New(),
+		textArea:  textarea.New(),
+	}
+}
+
+func (m model) Init() tea.Cmd {
+	return nil
+}
+
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var (
+		cmd  tea.Cmd
+		cmds []tea.Cmd
+	)
+
+	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		key := msg.String()
+		switch m.state {
+		case listView:
+			switch key {
+			case "n":
+				m.textInput.SetValue("")
+				m.textInput.Focus()
+				m.textInput.CursorEnd()
+				m.draftNote = note{}
+				m.currentIndex = 0
+				m.isEditing = false
+				m.state = titleView
+			case "up", "k":
+				if m.currentIndex > 0 {
+					m.currentIndex--
+				}
+			case "down", "j":
+				if m.currentIndex < len(m.notes)-1 {
+					m.currentIndex++
+				}
+			case "enter", " ":
+				m.draftNote = m.notes[m.currentIndex]
+				m.textArea.SetValue(m.draftNote.description)
+				m.textArea.Focus()
+				m.textArea.CursorEnd()
+				m.isEditing = true
+				m.state = bodyView
+			case "esc":
+				m.state = listView
+			case "ctrl+c", "q":
+				return m, tea.Quit
+			}
+
+		case titleView:
+
+			m.textInput, cmd = m.textInput.Update(msg)
+			cmds = append(cmds, cmd)
+
+			switch key {
+			case "enter":
+				title := m.textInput.Value()
+				if title != "" {
+					m.draftNote.title = title
+
+					m.textArea.SetValue("")
+					m.textArea.Focus()
+					m.textArea.CursorEnd()
+
+					m.state = bodyView
+
+				}
+			case "esc":
+				m.state = listView
+			case "ctrl+c", "q":
+				return m, tea.Quit
+			}
+		case bodyView:
+
+			m.textArea, cmd = m.textArea.Update(msg)
+			cmds = append(cmds, cmd)
+
+			switch key {
+			case "enter":
+				desc := m.textArea.Value()
+				if desc != "" {
+					m.draftNote.description = desc
+					if m.isEditing {
+						m.notes[m.currentIndex] = m.draftNote
+					} else {
+						m.notes = append(m.notes, m.draftNote)
+						m.currentIndex = len(m.notes) - 1
+					}
+					m.state = listView
+				}
+			case "esc":
+				m.state = listView
+			case "ctrl+c", "q":
+				return m, tea.Quit
+			}
+		}
+
+	}
+	return m, tea.Batch(cmds...)
+}
+
+func (m model) View() string {
+	s := "\nNOTES APP\n"
+	switch m.state {
+
+	case listView:
+		for i, note := range m.notes {
+			cursor := ""
+
+			if m.currentIndex == i {
+				cursor = ">"
+			}
+			s += fmt.Sprintf("\n%s %s \n\n", cursor, note.title)
+		}
+		s += "\nPress ↑/k : Move Up  ↓/j : Move down  Enter/Space:BodyView  Esc:back  Exit : CTRL+C/q to exit\n"
+
+	case bodyView:
+		s += "Note Description" + "\n\n"
+		s += m.textArea.View() + "\n\n"
+
+		s += "\nPress Enter:Save Esc:Back  Exit : CTRL+C/q to exit\n"
+
+	case titleView:
+		s += "Note title \n\n"
+		s += m.textInput.View() + "\n\n"
+		s += "\nPress Enter:Save Title Esc:Back  Exit : CTRL+C/q to exit\n"
+	}
+
+	return s
+}
+
+func main() {
+	p := tea.NewProgram(NewModel())
+	if _, err := p.Run(); err != nil {
+		fmt.Println("Error", err)
+		return
+	}
+}
