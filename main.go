@@ -16,12 +16,29 @@ const (
 )
 
 var (
+	perPage      = 5
 	headingStyle = lipgloss.NewStyle().
-		Bold(true).
-		Foreground(lipgloss.Color("#FAFAFA")).
-		Background(lipgloss.Color("#7D56f4")).
-		Align(lipgloss.Center).
-		Margin(2, 2)
+			Bold(true).
+			Foreground(lipgloss.Color("#FAFAFA")).
+			Background(lipgloss.Color("#7D56f4")).
+			Align(lipgloss.Center).
+			MarginBottom(1)
+
+	titleStyle = lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("#7D56F4")).
+			Background(lipgloss.Color("#1F2937"))
+
+	sectionStyle = lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("#A78BFA")).
+			Align(lipgloss.Center).
+			MarginTop(1).
+			MarginBottom(1)
+
+	cursorStyle = lipgloss.NewStyle().
+			Bold(true).
+			Foreground(lipgloss.Color("#7D56F4"))
 )
 
 type note struct {
@@ -43,7 +60,7 @@ type model struct {
 func NewModel() model {
 	p := paginator.New()
 	p.Type = paginator.Arabic
-	p.PerPage = 5
+	p.PerPage = perPage
 	m := model{
 		state: listView,
 		notes: []note{
@@ -64,7 +81,8 @@ func NewModel() model {
 		textArea:  textarea.New(),
 		paginator: p,
 	}
-	m.paginator.SetTotalPages(len(m.notes))
+
+	m.paginator.SetTotalPages(totalPages(len(m.notes)))
 	return m
 }
 
@@ -93,7 +111,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.textInput.Focus()
 				m.textInput.CursorEnd()
 				m.draftNote = note{}
-				m.currentIndex = len(m.notes) - 1
 				m.isEditing = false
 				m.state = titleView
 			case "up", "k":
@@ -125,7 +142,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, cmd)
 
 			switch key {
-			case "enter":
+			case "ctrl+s":
 				title := m.textInput.Value()
 				if title != "" {
 					m.draftNote.title = title
@@ -148,7 +165,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, cmd)
 
 			switch key {
-			case "enter":
+			case "ctrl+s":
 				desc := m.textArea.Value()
 				if desc != "" {
 					m.draftNote.description = desc
@@ -158,7 +175,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						m.notes = append(m.notes, m.draftNote)
 						m.currentIndex = len(m.notes) - 1
 					}
-					m.paginator.SetTotalPages(len(m.notes))
+					m.paginator.SetTotalPages(totalPages(len(m.notes)))
 					m.paginator.Page = m.currentIndex / m.paginator.PerPage
 					m.state = listView
 				}
@@ -181,29 +198,39 @@ func (m model) View() string {
 		start, end := m.paginator.GetSliceBounds(len(m.notes))
 		for i, note := range m.notes[start:end] {
 			cursor := ""
-
+			title := note.title
 			if m.currentIndex == start+i {
-				cursor = ">"
+				cursor = cursorStyle.Render(">")
+				title = titleStyle.Render(title)
 			}
 
-			s += fmt.Sprintf("\n%s %s \n\n", cursor, note.title)
+			s += fmt.Sprintf("\n%s %s \n\n", cursor, title)
 		}
 
 		s += m.paginator.View() + "\n\n"
 		s += "\nPress ↑/k : Move Up  ↓/j : Move down h/l ←/→ Page  Enter/Space:BodyView  Exit : CTRL+C/q to exit\n"
 
 	case bodyView:
-		s += "Note Description" + "\n\n"
+		s += sectionStyle.Render("Note Description")
+		s += "\n\n"
 		s += m.textArea.View() + "\n\n"
 
-		s += "\nPress Enter:Save Esc:Back  Exit : CTRL+C/q to exit\n"
+		s += "\nPress CTRL+S : Save Esc:Back  Exit : CTRL+C/q to exit\n"
 
 	case titleView:
-		s += "Note title \n\n"
+		s += sectionStyle.Render("Note title")
+		s += "\n\n"
 		s += m.textInput.View() + "\n\n"
-		s += "\nPress Enter:Save Title Esc:Back  Exit : CTRL+C/q to exit\n"
+		s += "\nPress CTRL+S : Save Title Esc:Back  Exit : CTRL+C/q to exit\n"
 	}
 	return s
+}
+
+func totalPages(notes int) int {
+	if notes == 0 {
+		return 1
+	}
+	return (notes + perPage - 1) / perPage
 }
 
 func main() {
